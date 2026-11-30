@@ -7,7 +7,7 @@ An original, complete open-world crime game set in the sun-soaked metropolis of 
 
 ## Features
 
-- **Full 3D Graphics**: The whole city is rendered in real-time 3D (WebGL 2, three.js) with a third-person chase camera, golden-hour sunlight and soft shadows, glowing neon signs, lit windows and street lamps, a reflective ocean and 3D cars, characters and effects.
+- **Full 3D Graphics**: The whole city is rendered in real-time 3D (WebGL 2, three.js) with a third-person chase camera, golden-hour sunlight and real-time shadows, glowing neon signs, lit windows and street lamps, a reflective ocean and 3D cars, characters and effects.
 - **Living Open World**: A detailed sun-soaked modern coastal city with distinct districts (Ocean Promenade, Downtown Spire, Neon Palms, Industrial Docks, and Marina Cay), complete with asphalt road networks, sidewalks, palm trees, streetlights, and ocean waves.
 - **On-Foot & Vehicle Gameplay**: Seamlessly switch between exploring on foot (walk, sprint, melee combat, firearms) and high-speed driving (realistic vehicle physics, acceleration, handbrake drifting, vehicle damage, and carjacking).
 - **Vehicles to Steal & Drive**:
