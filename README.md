@@ -1,7 +1,6 @@
 # Coral Bay Underworld
 
 [![make.fun](https://make.fun/badge/gta6-01.svg)](https://make.fun/bounty/gta6-01)
-[![Rank](https://make.fun/badge/gta6-01/jalel-masmoudi/gta6/rank.svg)](https://make.fun/bounty/gta6-01)
 [![Reward](https://make.fun/badge/gta6-01/jalel-masmoudi/gta6/reward.svg)](https://make.fun/bounty/gta6-01)
 
 An original, complete open-world crime game set in the sun-soaked metropolis of Coral Bay. Explore the city on foot or behind the wheel of high-performance vehicles, navigate ambient traffic and living pedestrians, build your criminal empire across multi-stage story missions, survive intense police pursuits with a dynamic wanted system, and engage in tactical combat.
