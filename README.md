@@ -7,6 +7,7 @@ An original, complete open-world crime game set in the sun-soaked metropolis of 
 
 ## Features
 
+- **Full 3D Graphics**: The whole city is rendered in real-time 3D (WebGL 2, three.js) with a third-person chase camera, golden-hour sunlight and soft shadows, glowing neon signs, lit windows and street lamps, a reflective ocean and 3D cars, characters and effects.
 - **Living Open World**: A detailed sun-soaked modern coastal city with distinct districts (Ocean Promenade, Downtown Spire, Neon Palms, Industrial Docks, and Marina Cay), complete with asphalt road networks, sidewalks, palm trees, streetlights, and ocean waves.
 - **On-Foot & Vehicle Gameplay**: Seamlessly switch between exploring on foot (walk, sprint, melee combat, firearms) and high-speed driving (realistic vehicle physics, acceleration, handbrake drifting, vehicle damage, and carjacking).
 - **Vehicles to Steal & Drive**:
@@ -25,7 +26,7 @@ An original, complete open-world crime game set in the sun-soaked metropolis of 
 - **Full HUD & GPS Minimap**: Real-time rotating minimap with street grid, player blip, police radius, mission waypoints, speedometer, health/armor gauges, wanted stars, and dialogue feed.
 - **Audio & Radio Stations**: Procedural Web Audio engine synthesizing engine acoustics, tire screeches, sirens, weapon blasts, and 3 procedural radio stations (Coral Bay Wave, Sunspire FM, Sub City Radio).
 - **Save System & Start Screen**: Persistent progression, completed missions, high scores, and cash balance saved locally.
-- **100% Offline & Zero Dependencies**: Runs directly from static files in `game/index.html` with zero external network requests.
+- **100% Offline, No Build Step**: Runs directly from the static files in `game/` with zero external network requests. Its one library, three.js, is vendored under `game/vendor/three/`.
 
 ## How to Play
 
@@ -37,11 +38,13 @@ Open [http://localhost:8080](http://localhost:8080) in any modern desktop browse
 
 ### Controls
 
-- **WASD / Arrow Keys**: Move character / Steer vehicle
+- **W / S (or Up / Down)**: Walk forward / back on foot; accelerate / brake and reverse in a vehicle
+- **A / D (or Left / Right)**: Turn the camera on foot; steer in a vehicle
 - **Shift**: Sprint on foot / Nitro boost in car
 - **E / F / Enter**: Enter or exit vehicle (carjack)
-- **Left Mouse Click / Space**: Attack / Shoot / Punch
-- **Right Mouse Click**: Aim weapon
+- **Left Mouse Click**: Turn to the spot under the cursor and shoot / punch
+- **Space**: Shoot / punch straight ahead on foot; handbrake in a vehicle
+- **Right Mouse Click (hold)**: Aim at the spot under the cursor
 - **1 - 4 Keys**: Select weapon (Fists, Pistol, SMG, Rifle)
 - **R**: Reload / Change radio station
 - **Tab / Esc**: Pause menu & map toggle

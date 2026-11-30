@@ -3,13 +3,13 @@ import { MAP_WIDTH, MAP_HEIGHT } from './config.js';
 
 export function createHUD() {
   let floatingCash = [];
-  let prevCash = 0;
+  let prevCash = null; // unknown until the first frame, so the starting balance is not announced as a gain
 
   function render(ctx, width, height, state) {
     const { player, city, fleet, combat, police, missions, audio } = state;
 
     // Detect Cash gains for floating indicators
-    if (player.cash > prevCash) {
+    if (prevCash !== null && player.cash > prevCash) {
       floatingCash.push({
         text: `+$${player.cash - prevCash}`,
         x: width - 120,
@@ -266,6 +266,12 @@ export function createHUD() {
 
       drawStar(ctx, 0, 0, 5, starSize * 0.5, starSize * 0.22);
       ctx.fill();
+      // Dark outline, so the stars read over a bright sky
+      ctx.shadowBlur = 0;
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(6, 10, 18, 0.6)';
+      ctx.stroke();
       ctx.restore();
     }
   }
@@ -294,21 +300,26 @@ export function createHUD() {
   }
 
   function renderWeapon(ctx, width, player) {
-    const rx = width - 150;
+    const weapon = player.currentWeapon;
+    const name = weapon.name.toUpperCase();
+    ctx.save();
+
+    // The panel keeps its right edge and grows leftward to fit a long weapon name
+    ctx.font = 'bold 13px sans-serif';
+    const boxW = Math.max(125, Math.ceil(ctx.measureText(name).width) + 20);
+    const rx = width - 25 - boxW;
     const ry = 62;
 
-    const weapon = player.currentWeapon;
-    ctx.save();
     ctx.fillStyle = 'rgba(16, 20, 28, 0.75)';
-    ctx.roundRect ? ctx.roundRect(rx, ry, 125, 46, 6) : ctx.fillRect(rx, ry, 125, 46);
+    ctx.beginPath();
+    ctx.roundRect ? ctx.roundRect(rx, ry, boxW, 46, 6) : ctx.fillRect(rx, ry, boxW, 46);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
     ctx.stroke();
 
     ctx.fillStyle = '#ffffff';
-    ctx.font = 'bold 13px sans-serif';
     ctx.textAlign = 'left';
-    ctx.fillText(weapon.name.toUpperCase(), rx + 10, ry + 20);
+    ctx.fillText(name, rx + 10, ry + 20);
 
     ctx.font = '12px sans-serif';
     ctx.fillStyle = '#a0aec0';
@@ -325,13 +336,19 @@ export function createHUD() {
     const rx = width - 30;
     const ry = 135;
 
+    const cashText = `$${player.cash.toLocaleString()}`;
     ctx.save();
     ctx.font = 'bold 22px "Courier New", monospace';
     ctx.textAlign = 'right';
+    // Dark outline, so the counter reads over a bright sky or neon behind it
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = 'rgba(6, 10, 18, 0.85)';
+    ctx.strokeText(cashText, rx, ry);
     ctx.fillStyle = '#2ecc71';
     ctx.shadowColor = '#2ecc71';
     ctx.shadowBlur = 6;
-    ctx.fillText(`$${player.cash.toLocaleString()}`, rx, ry);
+    ctx.fillText(cashText, rx, ry);
     ctx.restore();
 
     // Render floating cash gains
@@ -342,6 +359,10 @@ export function createHUD() {
       ctx.save();
       ctx.font = 'bold 16px sans-serif';
       ctx.textAlign = 'right';
+      ctx.lineJoin = 'round';
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = `rgba(6, 10, 18, ${Math.max(0, fc.alpha) * 0.8})`;
+      ctx.strokeText(fc.text, fc.x, fc.y);
       ctx.fillStyle = `rgba(46, 204, 113, ${Math.max(0, fc.alpha)})`;
       ctx.fillText(fc.text, fc.x, fc.y);
       ctx.restore();
@@ -355,6 +376,7 @@ export function createHUD() {
 
     ctx.save();
     ctx.fillStyle = 'rgba(16, 20, 28, 0.75)';
+    ctx.beginPath();
     ctx.roundRect ? ctx.roundRect(dx, dy, 155, 65, 8) : ctx.fillRect(dx, dy, 155, 65);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.15)';
@@ -391,6 +413,7 @@ export function createHUD() {
 
     ctx.save();
     ctx.fillStyle = 'rgba(12, 16, 24, 0.85)';
+    ctx.beginPath();
     ctx.roundRect ? ctx.roundRect(bx, by, bannerW, bannerH, 6) : ctx.fillRect(bx, by, bannerW, bannerH);
     ctx.fill();
     ctx.lineWidth = 2;
@@ -424,6 +447,7 @@ export function createHUD() {
 
     ctx.save();
     ctx.fillStyle = 'rgba(10, 14, 20, 0.92)';
+    ctx.beginPath();
     ctx.roundRect ? ctx.roundRect(bx, by, boxW, boxH, 8) : ctx.fillRect(bx, by, boxW, boxH);
     ctx.fill();
     ctx.lineWidth = 2;

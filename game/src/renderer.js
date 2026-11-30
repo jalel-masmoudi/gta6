@@ -1,639 +1,197 @@
-// Coral Bay: Underworld - 2.5D Pseudo-3D Visual Renderer & Shading Engine
+// Coral Bay: Underworld - 3D renderer: builds the city once, then mirrors the simulation into the scene each frame
+import * as THREE from 'three';
+import { S } from './gfx/geo.js';
+import { createPost } from './gfx/post.js';
+import { setAnisotropy } from './gfx/textures.js';
+import { createAtmosphere } from './gfx/sky.js';
+import { createTerrain } from './gfx/terrain.js';
+import { createBuildings } from './gfx/buildings.js';
+import { createProps } from './gfx/props.js';
+import { createCarModel } from './gfx/cars.js';
+import { createPerson } from './gfx/people.js';
+import { createEffects } from './gfx/effects.js';
 
-export function createRenderer(canvas) {
-  const ctx = canvas.getContext('2d');
+const PLAYER_LOOK = { shirt: 0x2f6fe0, skin: 0xf5cd79, pants: 0x39445a, hair: 0x2a1f1a };
+const PANTS = [0x2c3340, 0x4a5568, 0x6b4f3a, 0x1f2937, 0xd9d2c5];
 
-  function render(state, camera, width, height) {
-    const { city, player, fleet, combat, pedestrians, police } = state;
+// still: a single staged frame (a screenshot) rather than live play. It is drawn at full quality
+// whatever the hardware, and stays readable from the canvas afterwards.
+export function createRenderer(canvas, { still = false } = {}) {
+  const renderer = new THREE.WebGLRenderer({ canvas, powerPreference: 'high-performance', preserveDrawingBuffer: still });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  setAnisotropy(Math.min(8, renderer.capabilities.getMaxAnisotropy()));
 
-    ctx.save();
-    ctx.clearRect(0, 0, width, height);
+  // Without a GPU the browser draws 3D in software: live play then gets a lighter frame.
+  const gl = renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+  const light = !still && /swiftshader|llvmpipe|software/i.test(gpu);
+  const pixelRatio = still || light ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+  renderer.setPixelRatio(pixelRatio);
 
-    // Sun-soaked twilight / sunset sky background
-    ctx.fillStyle = '#111722';
-    ctx.fillRect(0, 0, width, height);
+  const scene = new THREE.Scene();
+  const view = new THREE.PerspectiveCamera(58, 16 / 9, 0.3, 1600);
+  const post = createPost(renderer, scene, view, { pixelRatio, samples: light ? 0 : 4 });
 
-    // Apply Camera transform
-    const cx = width / 2;
-    const cy = height / 2;
-    ctx.translate(cx, cy);
-    ctx.scale(camera.zoom, camera.zoom);
-    ctx.translate(-camera.x - camera.shakeX, -camera.y - camera.shakeY);
+  let world = null;
+  let sizeW = 0;
+  let sizeH = 0;
+  let last = performance.now() / 1000;
+  let frame = 0;
+  let curDist = Infinity; // the first frame takes the camera's own distance
+  const focus = new THREE.Vector3();
+  const cars = new Map();
+  const people = new Map();
 
-    // 1. WATER & BEACH (West side)
-    renderWaterAndBeach(ctx, city);
-
-    // 2. ROADS & INTERSECTIONS
-    renderRoads(ctx, city);
-
-    // 3. SKID MARKS & GROUND PARTICLES
-    renderGroundDecals(ctx, combat.particles);
-
-    // 4. PALM TREE SHADOWS & AMBIENT PROPS
-    renderPalmShadows(ctx, city.palmTrees);
-
-    // 5. VEHICLE HEADLIGHT BEAMS (on asphalt)
-    renderHeadlightBeams(ctx, fleet.vehicles, player);
-
-    // 6. PEDESTRIANS & CASH PICKUPS
-    renderCashPickups(ctx, pedestrians.cashPickups);
-    renderPedestrians(ctx, pedestrians.pedestrians);
-
-    // 7. ENEMIES (Syndicate Enforcers)
-    renderEnemies(ctx, combat.enemies);
-
-    // 8. PLAYER (if on foot)
-    if (!player.inVehicle) {
-      renderPlayer(ctx, player);
-    }
-
-    // 9. VEHICLES (Cars, Trucks, Police Cruisers)
-    renderVehicles(ctx, fleet.vehicles, camera);
-
-    // 10. 3D EXTRUDED BUILDINGS & ROOFTOPS
-    renderBuildings(ctx, city.buildings, camera);
-
-    // 11. PALM TREE FRONDS (above ground)
-    renderPalms(ctx, city.palmTrees);
-
-    // 12. STREETLIGHTS & VOLUMETRIC HALOS
-    renderStreetlights(ctx, city.streetLights);
-
-    // 13. BULLETS & AIR PARTICLES (Muzzle flashes, sparks, explosions)
-    renderAirCombat(ctx, combat.bullets, combat.particles);
-
-    ctx.restore();
+  function build(city) {
+    const atmosphere = createAtmosphere(scene, renderer, { shadowMapSize: light ? 2048 : 4096 });
+    const terrain = createTerrain(scene, city);
+    createBuildings(scene, city);
+    createProps(scene, city, terrain);
+    const effects = createEffects(scene);
+    return { atmosphere, terrain, effects, city };
   }
 
-  function renderWaterAndBeach(ctx, city) {
-    // Ocean Water
-    const time = Date.now() * 0.002;
-    ctx.fillStyle = '#0d3b66';
-    ctx.fillRect(0, 0, 420, 4800);
-
-    // Animated Ocean Waves / Shoreline foam
-    ctx.fillStyle = '#0077b6';
-    for (let y = 0; y < 4800; y += 40) {
-      const waveOffset = Math.sin(time + y * 0.02) * 14;
-      ctx.fillRect(360 + waveOffset, y, 60, 40);
+  function insideBuilding(city, x, y, pad) {
+    for (const b of city.buildings) {
+      if (x > b.x - pad && x < b.x + b.w + pad && y > b.y - pad && y < b.y + b.h + pad) return true;
     }
-    // White foam line
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    for (let y = 0; y < 4800; y += 60) {
-      const waveX = 415 + Math.sin(time + y * 0.02) * 12;
-      if (y === 0) ctx.moveTo(waveX, y);
-      else ctx.lineTo(waveX, y);
-    }
-    ctx.stroke();
-
-    // Golden Sand Beach Promenade
-    ctx.fillStyle = '#e9c46a';
-    ctx.fillRect(420, 0, 110, 4800);
-    // Boardwalk curb
-    ctx.fillStyle = '#d4a373';
-    ctx.fillRect(525, 0, 15, 4800);
+    return false;
   }
 
-  function renderRoads(ctx, city) {
-    ctx.fillStyle = '#1f242d';
-
-    // Draw all road segments
-    for (const r of city.roads) {
-      ctx.fillRect(r.bounds.x, r.bounds.y, r.bounds.w, r.bounds.h);
+  // Keeps one model per simulation object, dropping the models of objects that are gone.
+  // Each entry tracks its ground speed (m/s) and a stride phase that advances with distance
+  // covered, so feet keep pace with the ground whatever the frame rate.
+  function sync(pool, key, make, apply, dt) {
+    let entry = pool.get(key);
+    if (!entry) {
+      entry = { model: make(), x: key.x, y: key.y, speed: 0, phase: Math.random() * 6, stamp: 0 };
+      pool.set(key, entry);
+      scene.add(entry.model.group);
     }
+    entry.stamp = frame;
+    const moved = Math.hypot(key.x - entry.x, key.y - entry.y) * S;
+    const speed = moved < 3 ? moved / dt : 0; // a jump that far is a respawn, not a stride
+    entry.speed += (speed - entry.speed) * Math.min(1, dt * 12);
+    if (moved < 3) entry.phase += (moved / (1.3 + 0.35 * entry.speed)) * Math.PI * 2;
+    entry.x = key.x;
+    entry.y = key.y;
+    apply(entry);
+  }
 
-    // Intersections
-    for (const inter of city.intersections) {
-      ctx.fillRect(inter.bounds.x, inter.bounds.y, inter.bounds.w, inter.bounds.h);
-    }
-
-    // Road Markings (Yellow Medians & White Dashed Lanes)
-    ctx.lineWidth = 3;
-    for (const r of city.roads) {
-      if (r.dir === 'ns') {
-        // Yellow center median
-        ctx.strokeStyle = '#f4a261';
-        ctx.beginPath();
-        ctx.moveTo(r.x, r.y1);
-        ctx.lineTo(r.x, r.y2);
-        ctx.stroke();
-
-        // White dashed lane markers
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-        ctx.setLineDash([16, 18]);
-        ctx.beginPath();
-        ctx.moveTo(r.x - 35, r.y1);
-        ctx.lineTo(r.x - 35, r.y2);
-        ctx.moveTo(r.x + 35, r.y1);
-        ctx.lineTo(r.x + 35, r.y2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      } else {
-        // Yellow center median
-        ctx.strokeStyle = '#f4a261';
-        ctx.beginPath();
-        ctx.moveTo(r.x1, r.y);
-        ctx.lineTo(r.x2, r.y);
-        ctx.stroke();
-
-        // White dashed lane markers
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.4)';
-        ctx.setLineDash([16, 18]);
-        ctx.beginPath();
-        ctx.moveTo(r.x1, r.y - 35);
-        ctx.lineTo(r.x2, r.y - 35);
-        ctx.moveTo(r.x1, r.y + 35);
-        ctx.lineTo(r.x2, r.y + 35);
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-    }
-
-    // Zebra Crosswalks at intersections
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
-    for (const inter of city.intersections) {
-      // North & South zebra bars
-      for (let k = -50; k <= 50; k += 16) {
-        ctx.fillRect(inter.x + k - 4, inter.y - inter.radius - 18, 8, 14);
-        ctx.fillRect(inter.x + k - 4, inter.y + inter.radius + 4, 8, 14);
-      }
+  function sweep(pool) {
+    for (const [key, entry] of pool) {
+      if (entry.stamp === frame) continue;
+      scene.remove(entry.model.group);
+      entry.model.dispose();
+      pool.delete(key);
     }
   }
 
-  function renderGroundDecals(ctx, particles) {
-    for (const p of particles) {
-      if (p.type === 'skid') {
-        ctx.fillStyle = p.color;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
-      }
+  function render(state, cam, width, height) {
+    if (!world) world = build(state.city);
+    const { terrain, atmosphere, effects, city } = world;
+    const { player, fleet, combat, pedestrians } = state;
+
+    if (width !== sizeW || height !== sizeH) {
+      sizeW = width;
+      sizeH = height;
+      renderer.setSize(width, height, false);
+      post.setSize(width, height);
     }
-  }
 
-  function renderPalmShadows(ctx, palms) {
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
-    for (const p of palms) {
-      ctx.beginPath();
-      ctx.ellipse(p.x + 12, p.y + 16, p.size * 0.9, p.size * 0.5, 0.4, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
+    const now = performance.now() / 1000;
+    const dt = Math.min(0.1, Math.max(0.001, now - last));
+    last = now;
+    frame++;
 
-  function renderHeadlightBeams(ctx, vehicles, player) {
-    for (const v of vehicles) {
-      if (v.exploded) continue;
-
-      ctx.save();
-      ctx.translate(v.x, v.y);
-      ctx.rotate(v.angle);
-
-      // Light beam gradient forward
-      const grad = ctx.createRadialGradient(v.spec.length * 0.6, 0, 10, v.spec.length * 0.6 + 180, 0, 160);
-      grad.addColorStop(0, 'rgba(255, 250, 220, 0.35)');
-      grad.addColorStop(0.6, 'rgba(255, 250, 220, 0.12)');
-      grad.addColorStop(1, 'rgba(255, 250, 220, 0)');
-
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(v.spec.length * 0.45, -v.spec.width * 0.4);
-      ctx.lineTo(v.spec.length * 0.45 + 240, -100);
-      ctx.lineTo(v.spec.length * 0.45 + 240, 100);
-      ctx.lineTo(v.spec.length * 0.45, v.spec.width * 0.4);
-      ctx.closePath();
-      ctx.fill();
-
-      // Police alternating flashing siren light cones
-      if (v.isPolice && v.sirenOn) {
-        const sirenPhase = (Date.now() * 0.008) % (Math.PI * 2);
-        const redAlpha = (Math.sin(sirenPhase) + 1) * 0.3;
-        const blueAlpha = (Math.cos(sirenPhase) + 1) * 0.3;
-
-        // Red flare
-        ctx.fillStyle = `rgba(255, 50, 50, ${redAlpha})`;
-        ctx.beginPath();
-        ctx.arc(0, -25, 120, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Blue flare
-        ctx.fillStyle = `rgba(10, 132, 255, ${blueAlpha})`;
-        ctx.beginPath();
-        ctx.arc(0, 25, 120, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      ctx.restore();
-    }
-  }
-
-  function renderCashPickups(ctx, pickups) {
-    for (const cp of pickups) {
-      ctx.save();
-      ctx.translate(cp.x, cp.y);
-      // Floating pulse
-      const pulse = 1.0 + Math.sin(Date.now() * 0.008) * 0.15;
-      ctx.scale(pulse, pulse);
-
-      ctx.fillStyle = '#2ecc71';
-      ctx.shadowColor = '#2ecc71';
-      ctx.shadowBlur = 8;
-      ctx.fillRect(-7, -4, 14, 8);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = 'bold 9px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('$', 0, 3);
-      ctx.restore();
-    }
-  }
-
-  function renderPedestrians(ctx, peds) {
-    for (const ped of peds) {
-      ctx.save();
-      ctx.translate(ped.x, ped.y);
-
-      if (ped.isDead) {
-        // Lying down
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
-        ctx.fillRect(-12, -6, 24, 12);
-        ctx.fillStyle = ped.spec.shirt;
-        ctx.fillRect(-10, -5, 20, 10);
-        ctx.fillStyle = ped.spec.skin;
-        ctx.beginPath();
-        ctx.arc(10, 0, 5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-        continue;
-      }
-
-      ctx.rotate(ped.angle);
-
-      // Pedestrian Body
-      ctx.fillStyle = ped.spec.shirt;
-      ctx.beginPath();
-      ctx.arc(0, 0, 9, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Head
-      ctx.fillStyle = ped.spec.skin;
-      ctx.beginPath();
-      ctx.arc(2, 0, 5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Panic exclamation emote
-      if (ped.isPanicked) {
-        ctx.fillStyle = '#ff3b30';
-        ctx.font = 'bold 12px sans-serif';
-        ctx.fillText('!', -2, -12);
-      }
-
-      ctx.restore();
-    }
-  }
-
-  function renderEnemies(ctx, enemies) {
-    for (const en of enemies) {
-      if (en.isDead) continue;
-      ctx.save();
-      ctx.translate(en.x, en.y);
-      ctx.rotate(en.angle);
-
-      // Syndicate Enforcer Body
-      ctx.fillStyle = en.isBoss ? '#7928ca' : '#d90429';
-      ctx.beginPath();
-      ctx.arc(0, 0, en.isBoss ? 12 : 10, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Shoulders / Arms with weapon
-      ctx.fillStyle = '#111116';
-      ctx.fillRect(4, -3, 9, 6);
-
-      // Head
-      ctx.fillStyle = '#f8d7da';
-      ctx.beginPath();
-      ctx.arc(3, 0, 6, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Health bar above enemy head
-      ctx.rotate(-en.angle);
-      ctx.fillStyle = 'rgba(0,0,0,0.5)';
-      ctx.fillRect(-15, -20, 30, 4);
-      ctx.fillStyle = '#ff3b30';
-      ctx.fillRect(-15, -20, (en.health / en.maxHealth) * 30, 4);
-
-      ctx.restore();
-    }
-  }
-
-  function renderPlayer(ctx, player) {
-    ctx.save();
-    ctx.translate(player.x, player.y);
-    ctx.rotate(player.angle);
-
-    // Torso / Leather Jacket (Jax Vance signature look: dark navy jacket with white tee)
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 11, 14, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // White shirt collar
-    ctx.fillStyle = '#f8fafc';
-    ctx.beginPath();
-    ctx.arc(2, 0, 4, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Arms & Hands holding weapon
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(4, -9, 8, 5); // Left arm
-    ctx.fillRect(4, 4, 8, 5); // Right arm
-
-    // Weapon
-    ctx.fillStyle = '#334155';
-    const weapon = player.currentWeapon;
-    if (weapon.id === 'fists') {
-      ctx.fillStyle = '#f5cd79';
-      ctx.beginPath();
-      ctx.arc(player.isAttacking ? 15 : 10, 6, 4, 0, Math.PI * 2);
-      ctx.fill();
+    // Chase camera: behind the focus along its heading, pulled in when a building would be in the way.
+    const fx = Math.cos(cam.yaw);
+    const fz = Math.sin(cam.yaw);
+    const mapX = cam.x + cam.shakeX;
+    const mapY = cam.y + cam.shakeY;
+    let dist = cam.dist;
+    if (cam.height < 7) {
+      while (dist > 1.4 && insideBuilding(city, mapX - (fx * dist) / S, mapY - (fz * dist) / S, 14)) dist -= 0.35;
+      curDist = dist < curDist ? dist : curDist + (dist - curDist) * Math.min(1, dt * 4);
+      dist = curDist;
     } else {
-      ctx.fillRect(8, 3, weapon.id === 'rifle' ? 18 : 10, 4);
-      // Muzzle flash when firing
-      if (player.isAttacking && player.attackTimer > 0.05) {
-        ctx.fillStyle = '#ffea79';
-        ctx.beginPath();
-        const flashX = 12 + (weapon.id === 'rifle' ? 16 : 8);
-        ctx.arc(flashX, 5, 8, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      curDist = dist;
     }
+    const ground = terrain.groundY(cam.x, cam.y);
+    focus.set(mapX * S, ground, mapY * S);
+    const near = dist / Math.max(0.01, cam.dist);
+    view.fov = cam.fov;
+    view.aspect = width / Math.max(1, height);
+    view.updateProjectionMatrix();
+    view.position.set(focus.x - fx * dist, ground + cam.height * (0.5 + 0.5 * near), focus.z - fz * dist);
+    view.lookAt(focus.x + fx * 4, ground + cam.lookHeight, focus.z + fz * 4);
 
-    // Head & Hair
-    ctx.fillStyle = '#1e293b'; // Dark hair
-    ctx.beginPath();
-    ctx.arc(1, 0, 7, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#f5cd79'; // Face
-    ctx.beginPath();
-    ctx.arc(3, 0, 5, 0, Math.PI * 2);
-    ctx.fill();
+    for (const v of fleet.vehicles) {
+      sync(cars, v, () => createCarModel(v), (e) => e.model.update(v, dt, now, terrain.groundY(v.x, v.y)), dt);
+    }
+    sweep(cars);
 
-    ctx.restore();
+    if (!player.inVehicle) {
+      const weapon = player.currentWeapon.id;
+      const armed = weapon !== 'fists';
+      sync(people, player, () => createPerson(PLAYER_LOOK), (e) =>
+        e.model.update({
+          x: player.x, y: player.y, angle: player.angle, step: e.phase, speed: e.speed,
+          armed, long: weapon === 'rifle' || weapon === 'smg', ready: player.isAiming || player.attackCooldown > 0,
+          firing: armed && player.isAttacking, punching: !armed && player.isAttacking, dead: player.isDead,
+        }, terrain.groundY(player.x, player.y), dt, view), dt);
+    }
+    for (const ped of pedestrians.pedestrians) {
+      sync(people, ped, () => createPerson({
+        shirt: ped.spec.shirt, skin: ped.spec.skin, pants: PANTS[Math.abs(Math.floor(ped.x + ped.y)) % PANTS.length],
+      }), (e) =>
+        e.model.update({
+          x: ped.x, y: ped.y, angle: ped.angle, step: e.phase, speed: e.speed, dead: ped.isDead,
+        }, terrain.groundY(ped.x, ped.y), dt, view), dt);
+    }
+    for (const en of combat.enemies) {
+      sync(people, en, () => createPerson({
+        shirt: en.isBoss ? 0x7928ca : 0xd90429, skin: 0xf0c8a8, pants: 0x111116, hair: 0x111111, scale: en.isBoss ? 1.15 : 1,
+      }), (e) =>
+        e.model.update({
+          x: en.x, y: en.y, angle: en.angle, step: e.phase, speed: e.speed, armed: true, ready: true,
+          long: en.weaponType === 'rifle' || en.weaponType === 'smg', firing: en.shootTimer > 0 && en.shootTimer < 0.07,
+          dead: en.isDead, health: en.health / en.maxHealth,
+        }, terrain.groundY(en.x, en.y), dt, view), dt);
+    }
+    sweep(people);
+
+    const bufferH = height * pixelRatio;
+    const viewScale = bufferH / 2 / Math.tan((view.fov * Math.PI) / 360);
+    effects.update(state, now, viewScale, terrain.groundY);
+    atmosphere.update(now, focus, view);
+
+    post.render();
   }
 
-  function renderVehicles(ctx, vehicles, camera) {
-    for (const v of vehicles) {
-      ctx.save();
-      ctx.translate(v.x, v.y);
-      ctx.rotate(v.angle);
-
-      const hw = v.spec.width / 2;
-      const hl = v.spec.length / 2;
-
-      // Drop shadow under vehicle
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-      ctx.fillRect(-hl + 4, -hw + 4, v.spec.length, v.spec.width);
-
-      if (v.exploded) {
-        // Charred wreck
-        ctx.fillStyle = '#1c1c1e';
-        ctx.fillRect(-hl, -hw, v.spec.length, v.spec.width);
-        ctx.restore();
-        continue;
-      }
-
-      // Wheels
-      ctx.fillStyle = '#111111';
-      const wheelW = 14;
-      const wheelH = 6;
-      // Front wheels (steerable)
-      ctx.save();
-      ctx.translate(hl * 0.6, -hw - 1);
-      ctx.rotate(v.steerAngle * 1.5);
-      ctx.fillRect(-wheelW / 2, -wheelH / 2, wheelW, wheelH);
-      ctx.restore();
-
-      ctx.save();
-      ctx.translate(hl * 0.6, hw + 1);
-      ctx.rotate(v.steerAngle * 1.5);
-      ctx.fillRect(-wheelW / 2, -wheelH / 2, wheelW, wheelH);
-      ctx.restore();
-
-      // Rear wheels
-      ctx.fillRect(-hl * 0.6 - wheelW / 2, -hw - 1 - wheelH / 2, wheelW, wheelH);
-      ctx.fillRect(-hl * 0.6 - wheelW / 2, hw + 1 - wheelH / 2, wheelW, wheelH);
-
-      // Car Body
-      ctx.fillStyle = v.spec.bodyColor;
-      ctx.beginPath();
-      ctx.roundRect ? ctx.roundRect(-hl, -hw, v.spec.length, v.spec.width, 7) : ctx.fillRect(-hl, -hw, v.spec.length, v.spec.width);
-      ctx.fill();
-
-      // Accent / Stripes
-      if (v.spec.accentColor && v.type === 'vindicator') {
-        ctx.fillStyle = v.spec.accentColor;
-        ctx.fillRect(-hl, -3, v.spec.length, 6);
-      }
-
-      // Windshield & Glass Canopy
-      ctx.fillStyle = '#1e293b';
-      ctx.fillRect(-hl * 0.15, -hw * 0.75, hl * 0.8, v.spec.width * 0.75);
-
-      // Roof
-      ctx.fillStyle = v.spec.bodyColor;
-      ctx.fillRect(-hl * 0.25, -hw * 0.65, hl * 0.65, v.spec.width * 0.65);
-
-      // Police Roof Lightbar
-      if (v.isPolice) {
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(-2, -hw * 0.8, 6, v.spec.width * 0.8);
-
-        // Flashing blue/red strobes
-        const strobe = Math.sin(Date.now() * 0.02) > 0;
-        ctx.fillStyle = strobe ? '#ff3b30' : '#0a84ff';
-        ctx.fillRect(-2, -hw * 0.75, 6, v.spec.width * 0.35);
-        ctx.fillStyle = strobe ? '#0a84ff' : '#ff3b30';
-        ctx.fillRect(-2, hw * 0.4, 6, v.spec.width * 0.35);
-      }
-
-      // Headlights & Taillights
-      ctx.fillStyle = '#ffea79';
-      ctx.fillRect(hl - 3, -hw + 4, 3, 6);
-      ctx.fillRect(hl - 3, hw - 10, 3, 6);
-
-      // Brake lights (red)
-      ctx.fillStyle = v.speed < 0 || (v.driver && v.isDrifting) ? '#ff3b30' : '#881111';
-      ctx.fillRect(-hl, -hw + 4, 3, 6);
-      ctx.fillRect(-hl, hw - 10, 3, 6);
-
-      ctx.restore();
+  // Where the ray through a screen point meets the street (at gun height), on the map.
+  // Above the horizon there is no such point: x and y are null and only the ray's heading is given.
+  const ray = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  function pick(screenX, screenY, width, height) {
+    if (!world) return null;
+    ndc.set((screenX / Math.max(1, width)) * 2 - 1, 1 - (screenY / Math.max(1, height)) * 2);
+    ray.setFromCamera(ndc, view);
+    const o = ray.ray.origin;
+    const d = ray.ray.direction;
+    if (d.y < -0.02) {
+      const t = (1.2 - o.y) / d.y;
+      if (t > 0 && t < 400) return { x: (o.x + d.x * t) / S, y: (o.z + d.z * t) / S, dirX: d.x, dirY: d.z };
     }
-  }
-
-  function renderBuildings(ctx, buildings, camera) {
-    for (const b of buildings) {
-      // Pseudo-3D Extrusion
-      // The rooftop shifts away from camera focal point based on building height!
-      const focalX = camera.x;
-      const focalY = camera.y;
-
-      const factor = (b.height3D / 550);
-      const shiftX = (b.x + b.w / 2 - focalX) * factor * 0.22;
-      const shiftY = (b.y + b.h / 2 - focalY) * factor * 0.22;
-
-      const topX = b.x + shiftX;
-      const topY = b.y + shiftY;
-
-      // Drop shadow under building
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
-      ctx.fillRect(b.x + 14, b.y + 14, b.w, b.h);
-
-      // Side Walls (connecting base to rooftop)
-      ctx.fillStyle = b.wallColor;
-
-      // Bottom wall
-      ctx.beginPath();
-      ctx.moveTo(b.x, b.y + b.h);
-      ctx.lineTo(b.x + b.w, b.y + b.h);
-      ctx.lineTo(topX + b.w, topY + b.h);
-      ctx.lineTo(topX, topY + b.h);
-      ctx.closePath();
-      ctx.fill();
-
-      // Right wall
-      ctx.beginPath();
-      ctx.moveTo(b.x + b.w, b.y);
-      ctx.lineTo(b.x + b.w, b.y + b.h);
-      ctx.lineTo(topX + b.w, topY + b.h);
-      ctx.lineTo(topX + b.w, topY);
-      ctx.closePath();
-      ctx.fill();
-
-      // Rooftop Plate
-      ctx.fillStyle = b.roofColor;
-      ctx.fillRect(topX, topY, b.w, b.h);
-
-      // Neon Rim Trim
-      ctx.strokeStyle = b.trimColor;
-      ctx.lineWidth = 2.5;
-      ctx.strokeRect(topX, topY, b.w, b.h);
-
-      // Roof Details (AC units, helipads, neon text)
-      for (const d of b.roofDetails) {
-        if (d.type === 'ac') {
-          ctx.fillStyle = '#475569';
-          ctx.fillRect(topX + (d.x - b.x), topY + (d.y - b.y), d.w, d.h);
-        } else if (d.type === 'helipad') {
-          const hpx = topX + (d.x - b.x);
-          const hpy = topY + (d.y - b.y);
-          ctx.strokeStyle = '#ffd60a';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.arc(hpx, hpy, d.radius, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.fillStyle = '#ffd60a';
-          ctx.font = 'bold 22px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('H', hpx, hpy + 8);
-        }
-      }
-
-      // Building Name Neon Sign
-      ctx.fillStyle = b.trimColor;
-      ctx.font = 'bold 11px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(b.name, topX + b.w / 2, topY + 18);
-    }
-  }
-
-  function renderPalms(ctx, palms) {
-    const sway = Math.sin(Date.now() * 0.003) * 3;
-    for (const p of palms) {
-      ctx.save();
-      ctx.translate(p.x, p.y);
-
-      // Palm Trunk
-      ctx.fillStyle = '#5c4033';
-      ctx.beginPath();
-      ctx.arc(0, 0, 5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 6 Palm Fronds radiating outward
-      ctx.fillStyle = '#2d6a4f';
-      for (let k = 0; k < 6; k++) {
-        const frondAngle = (k / 6) * Math.PI * 2 + p.swayOffset;
-        ctx.beginPath();
-        ctx.ellipse(
-          Math.cos(frondAngle) * (p.size * 0.5) + sway,
-          Math.sin(frondAngle) * (p.size * 0.5),
-          p.size * 0.55,
-          p.size * 0.2,
-          frondAngle,
-          0,
-          Math.PI * 2
-        );
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-  }
-
-  function renderStreetlights(ctx, lights) {
-    ctx.fillStyle = '#475569';
-    for (const lt of lights) {
-      // Pole
-      ctx.fillRect(lt.x - 2, lt.y - 2, 4, 4);
-
-      // Volumetric Warm Light Halo
-      const grad = ctx.createRadialGradient(lt.x, lt.y, 4, lt.x, lt.y, 65);
-      grad.addColorStop(0, 'rgba(255, 234, 121, 0.28)');
-      grad.addColorStop(1, 'rgba(255, 234, 121, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(lt.x, lt.y, 65, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  function renderAirCombat(ctx, bullets, particles) {
-    // Bullets with Glowing Tracers
-    for (const b of bullets) {
-      ctx.save();
-      ctx.strokeStyle = b.color;
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(b.x, b.y);
-      ctx.lineTo(b.x - b.vx * 1.5, b.y - b.vy * 1.5);
-      ctx.stroke();
-
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(b.x, b.y, 2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // Sparks, Explosions, Fire
-    for (const p of particles) {
-      if (p.type === 'skid') continue; // Ground decal drawn earlier
-
-      ctx.save();
-      ctx.fillStyle = p.color;
-      ctx.globalAlpha = Math.max(0, p.life / p.maxLife);
-
-      if (p.type === 'explosion') {
-        ctx.shadowColor = '#ff3b30';
-        ctx.shadowBlur = 12;
-      }
-
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    return { x: null, y: null, dirX: d.x, dirY: d.z };
   }
 
   return {
     render,
+    pick,
   };
 }

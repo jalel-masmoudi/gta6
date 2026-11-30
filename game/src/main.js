@@ -21,13 +21,20 @@ const SCREEN_PLAY = 'play';
 const SCREEN_PAUSED = 'paused';
 const GAME_VERSION = '1.0.0';
 
+// The 3D world is drawn on #game; the HUD, menus and overlays on #hud above it.
 const canvas = document.getElementById('game');
+const hudCanvas = document.getElementById('hud');
+const hudCtx = hudCanvas.getContext('2d');
 const statusElem = document.getElementById('status');
 
-// Setup Canvas Size
+// Check Query Parameters for Deterministic Screenshots (?shot=...)
+const params = new URLSearchParams(window.location.search);
+const shotName = params.get('shot');
+
+// Setup Canvas Size (the renderer sizes the 3D canvas to match)
 function resizeCanvas() {
-  canvas.width = window.innerWidth || 1280;
-  canvas.height = window.innerHeight || 720;
+  hudCanvas.width = window.innerWidth || 1280;
+  hudCanvas.height = window.innerHeight || 720;
 }
 window.addEventListener('resize', resizeCanvas);
 resizeCanvas();
@@ -45,12 +52,27 @@ const missions = createMissionManager(combat, fleet, police);
 const audio = createAudio();
 const hud = createHUD();
 const saveSystem = createSaveSystem();
-const input = createInput(canvas, camera);
-const renderer = createRenderer(canvas);
+const renderer = startRenderer();
+const input = createInput(canvas, camera, renderer.pick);
 
-// Check Query Parameters for Deterministic Screenshots (?shot=...)
-const params = new URLSearchParams(window.location.search);
-const shotName = params.get('shot');
+// The world is drawn with WebGL. Where the browser has none, say so instead of showing a blank page.
+function startRenderer() {
+  try {
+    return createRenderer(canvas, { still: Boolean(shotName) });
+  } catch (error) {
+    hudCtx.fillStyle = '#0b0f17';
+    hudCtx.fillRect(0, 0, hudCanvas.width, hudCanvas.height);
+    hudCtx.textAlign = 'center';
+    hudCtx.fillStyle = '#ffffff';
+    hudCtx.font = 'bold 24px sans-serif';
+    hudCtx.fillText('Coral Bay needs 3D graphics (WebGL 2)', hudCanvas.width / 2, hudCanvas.height / 2 - 12);
+    hudCtx.fillStyle = '#94a3b8';
+    hudCtx.font = '16px sans-serif';
+    hudCtx.fillText('Turn on hardware acceleration in your browser settings, or try another browser.', hudCanvas.width / 2, hudCanvas.height / 2 + 20);
+    if (statusElem) statusElem.textContent = 'This game needs WebGL 2, which this browser does not provide.';
+    throw error;
+  }
+}
 
 const gameState = {
   player,
@@ -64,13 +86,18 @@ const gameState = {
   camera,
 };
 
+function paint() {
+  renderer.render(gameState, camera, hudCanvas.width, hudCanvas.height);
+  hudCtx.clearRect(0, 0, hudCanvas.width, hudCanvas.height);
+  hud.render(hudCtx, hudCanvas.width, hudCanvas.height, gameState);
+}
+
 function runScreenshotMode(name) {
   stageShot(name, gameState);
 
   let frameCount = 0;
   function paintShot() {
-    renderer.render(gameState, camera, canvas.width, canvas.height);
-    hud.render(canvas.getContext('2d'), canvas.width, canvas.height, gameState);
+    paint();
     frameCount++;
     if (frameCount < 3) {
       requestAnimationFrame(paintShot);
@@ -96,6 +123,12 @@ function runInteractiveGame() {
   function startNewGame() {
     audio.init();
     screen = SCREEN_PLAY;
+    input.holdAttack();
+    // Cut from the aerial view to the player; the camera then swoops down behind them.
+    camera.x = player.x;
+    camera.y = player.y;
+    camera.yaw = -Math.PI / 2; // Looking north, up the promenade
+    player.angle = camera.yaw;
     missions.startMission(0);
     announce('Welcome to Coral Bay. Move with WASD, attack with Click/Space, enter cars with E.');
   }
@@ -111,6 +144,7 @@ function runInteractiveGame() {
         police.clearBusted();
         player.respawn(640, 850);
         police.setWantedLevel(0);
+        input.holdAttack();
       }
       return;
     }
@@ -119,6 +153,7 @@ function runInteractiveGame() {
       if (currentInput.attack || currentInput.enterVehicle) {
         player.respawn(640, 850);
         police.setWantedLevel(0);
+        input.holdAttack();
       }
       return;
     }
@@ -168,14 +203,15 @@ function runInteractiveGame() {
     // Story Missions Update
     missions.update(dt, player, audio.playSound);
 
-    // Camera follow target (player on foot or vehicle)
-    const targetX = player.inVehicle && player.vehicle ? player.vehicle.x : player.x;
-    const targetY = player.inVehicle && player.vehicle ? player.vehicle.y : player.y;
-    const speed = player.inVehicle && player.vehicle ? Math.abs(player.vehicle.speed) : player.speed;
-    camera.update(dt, targetX, targetY, speed);
+    // Chase camera: behind the car when driving, over the shoulder on foot
+    const driving = player.inVehicle && player.vehicle;
+    const targetX = driving ? player.vehicle.x : player.x;
+    const targetY = driving ? player.vehicle.y : player.y;
+    const speed = driving ? Math.abs(player.vehicle.speed) : player.speed;
+    camera.update(dt, targetX, targetY, speed, driving ? player.vehicle.angle : null, currentInput.turn);
 
     // Audio Continuous Synths
-    if (player.inVehicle && player.vehicle) {
+    if (driving) {
       audio.updateEngine(player.vehicle.speed, player.vehicle.spec.maxSpeed, true);
       audio.updateRadio(dt, true);
     } else {
@@ -185,16 +221,29 @@ function runInteractiveGame() {
   }
 
   function renderTitleScreen(ctx, width, height) {
-    titlePanTimer += 0.008;
-    camera.x = 1800 + Math.sin(titlePanTimer) * 600;
-    camera.y = 1200 + Math.cos(titlePanTimer) * 400;
-    camera.zoom = 0.85;
+    // Slow aerial orbit around the skyline, starting out over the ocean
+    titlePanTimer += 0.0012;
+    camera.x = 2300;
+    camera.y = 2300;
+    camera.yaw = titlePanTimer - 0.35;
+    camera.dist = 150;
+    camera.height = 58;
+    camera.lookHeight = 22;
+    camera.fov = 48;
 
     renderer.render(gameState, camera, width, height);
 
-    // Dark gradient overlay
-    ctx.fillStyle = 'rgba(10, 14, 22, 0.72)';
+    // Dim the skyline, most of all behind the lettering, so the text reads over it
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = 'rgba(8, 10, 20, 0.3)';
     ctx.fillRect(0, 0, width, height);
+    const band = ctx.createLinearGradient(0, height / 2 - 230, 0, height / 2 + 230);
+    band.addColorStop(0, 'rgba(8, 10, 20, 0)');
+    band.addColorStop(0.3, 'rgba(8, 10, 20, 0.62)');
+    band.addColorStop(0.78, 'rgba(8, 10, 20, 0.62)');
+    band.addColorStop(1, 'rgba(8, 10, 20, 0)');
+    ctx.fillStyle = band;
+    ctx.fillRect(0, height / 2 - 230, width, 460);
 
     // Stylized Logo
     ctx.save();
@@ -222,8 +271,8 @@ function runInteractiveGame() {
 
     // Controls summary
     ctx.font = '14px sans-serif';
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillText('WASD: Walk / Drive  |  Shift: Sprint / Nitro  |  E/F: Steal Car  |  Click: Shoot/Punch  |  1-4: Weapons', width / 2, height / 2 + 105);
+    ctx.fillStyle = '#cbd5e1';
+    ctx.fillText('W/S: Walk / Drive  |  A/D: Turn / Steer  |  Mouse: Aim  |  Click: Shoot/Punch  |  Shift: Sprint / Nitro  |  E/F: Steal Car  |  1-4: Weapons', width / 2, height / 2 + 105);
     ctx.fillText('City of Coral Bay • Open World • Missions • Police Pursuits • 100% Offline', width / 2, height / 2 + 130);
     ctx.restore();
   }
@@ -232,45 +281,53 @@ function runInteractiveGame() {
     requestAnimationFrame(frame);
     accumulator += Math.min((now - lastTime) / 1000, MAX_FRAME);
     lastTime = now;
-
-    const currentInput = input.poll(player, canvas.width, canvas.height);
+    const width = hudCanvas.width;
+    const height = hudCanvas.height;
 
     if (screen === SCREEN_TITLE) {
-      if (currentInput.attack || currentInput.enterVehicle || currentInput.throttle) {
-        startNewGame();
+      const menuInput = input.poll(player, width, height);
+      input.takePause();
+      // Time spent on the title screen is not owed to the simulation: without this the game
+      // would fast-forward through it on the first frame of play.
+      accumulator = 0;
+      if (!(menuInput.attack || menuInput.enterVehicle || menuInput.throttle)) {
+        renderTitleScreen(hudCtx, width, height);
+        return;
       }
-      renderTitleScreen(canvas.getContext('2d'), canvas.width, canvas.height);
-      return;
+      startNewGame();
     }
 
-    if (currentInput.pause) {
+    if (input.takePause()) {
       screen = screen === SCREEN_PLAY ? SCREEN_PAUSED : SCREEN_PLAY;
     }
 
     if (screen === SCREEN_PLAY) {
+      // Input is read once per simulation step, so a key press acts exactly once
+      // whether a frame runs several steps or none.
       while (accumulator >= STEP) {
-        updateGame(STEP, currentInput);
+        updateGame(STEP, input.poll(player, width, height));
         accumulator -= STEP;
       }
     } else {
+      // Paused: time does not pile up, and keys pressed meanwhile are dropped
       accumulator = 0;
+      input.poll(player, width, height);
     }
 
     // Render 3D World & HUD
-    renderer.render(gameState, camera, canvas.width, canvas.height);
-    hud.render(canvas.getContext('2d'), canvas.width, canvas.height, gameState);
+    paint();
 
     if (screen === SCREEN_PAUSED) {
-      const ctx = canvas.getContext('2d');
+      const ctx = hudCtx;
       ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillRect(0, 0, width, height);
       ctx.font = 'bold 48px sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#ffffff';
-      ctx.fillText('GAME PAUSED', canvas.width / 2, canvas.height / 2 - 20);
+      ctx.fillText('GAME PAUSED', width / 2, height / 2 - 20);
       ctx.font = '18px sans-serif';
       ctx.fillStyle = '#94a3b8';
-      ctx.fillText('Press ESC or TAB to Resume', canvas.width / 2, canvas.height / 2 + 25);
+      ctx.fillText('Press ESC or TAB to Resume', width / 2, height / 2 + 25);
     }
   }
 
