@@ -46,6 +46,17 @@ Open [http://localhost:8080](http://localhost:8080) in any modern desktop browse
 - **R**: Reload / Change radio station
 - **Tab / Esc**: Pause menu & map toggle
 
+## Planet Control
+
+A second, self-contained game lives at [`game/planets/`](game/planets/index.html) and is served at `/planets/`
+(with `node serve.ts`, open `http://localhost:8080/planets/`). It is a turn-based graph game: control more planets
+than your rival by assigning 5 units per turn to reachable planets, sacrificing 5 units on a planet to spread 1
+unit to each neighbour, and respecting every planet's tolerance (5 per side).
+
+- **Click** a reachable planet to queue a unit (right-click or Shift-click removes one), then **End turn**
+- **Spread**, then click a planet holding 5 of your units to sacrifice them
+- **HD** / **Debug** toggles, hover a planet for its tolerances, **←** / **→** step through the turn history
+
 ## License
 
 MIT License. See [LICENSE](file:///c:/Users/jalel/Projects/makefun-gta6/gta6/LICENSE) for details.

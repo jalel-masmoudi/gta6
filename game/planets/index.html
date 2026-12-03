@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Planet Control</title>
+<style>
+  :root {
+    --you: #3ee0ff;
+    --rival: #ff4d7d;
+    --gold: #ffd666;
+    --ink: #e6eeff;
+    --muted: #8fa3c8;
+    --panel: rgba(13, 21, 38, 0.82);
+    --line: rgba(96, 132, 190, 0.24);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; height: 100%; overflow: hidden;
+    background: #05070d; color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  body { user-select: none; -webkit-user-select: none; }
+
+  #app { display: grid; grid-template-rows: auto 1fr auto; height: 100dvh; }
+
+  /* ---------- top bar ---------- */
+  #topbar {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 10px 16px;
+    background: linear-gradient(180deg, rgba(10,17,32,0.95), rgba(10,17,32,0.72));
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(10px);
+    z-index: 5;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; margin-right: auto; min-width: 0; }
+  .brand .glyph {
+    font-size: 22px; color: var(--you);
+    text-shadow: 0 0 14px rgba(62,224,255,0.8);
+    line-height: 1;
+  }
+  .brand h1 { margin: 0; font-size: 15px; letter-spacing: 0.14em; text-transform: uppercase; font-weight: 700; }
+  .brand p { margin: 2px 0 0; font-size: 11px; color: var(--muted); letter-spacing: 0.04em; }
+
+  .stats { display: flex; gap: 8px; }
+  .stat {
+    min-width: 74px; padding: 5px 10px; border-radius: 10px;
+    background: rgba(255,255,255,0.03); border: 1px solid var(--line);
+    display: flex; flex-direction: column; gap: 1px;
+  }
+  .stat .label { font-size: 9px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--muted); }
+  .stat strong { font-family: var(--mono); font-size: 15px; font-weight: 700; }
+  .stat.you strong { color: var(--you); }
+  .stat.rival strong { color: var(--rival); }
+
+  .tools { display: flex; gap: 6px; flex-wrap: wrap; }
+
+  button { font: inherit; color: inherit; cursor: pointer; border: none; background: none; }
+  .chip {
+    padding: 7px 12px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    letter-spacing: 0.03em;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--line);
+    transition: background 0.15s, border-color 0.15s, color 0.15s;
+  }
+  .chip:hover { background: rgba(255,255,255,0.09); }
+  .chip[aria-pressed="true"] {
+    background: rgba(62,224,255,0.16); border-color: rgba(62,224,255,0.55); color: #d6f9ff;
+  }
+  .chip.primary { background: rgba(62,224,255,0.18); border-color: rgba(62,224,255,0.6); color: #eafcff; }
+  .chip.primary:hover { background: rgba(62,224,255,0.3); }
+
+  /* ---------- stage ---------- */
+  #stage { position: relative; display: grid; grid-template-columns: 1fr 296px; min-height: 0; }
+  #board { display: block; width: 100%; height: 100%; touch-action: manipulation; }
+
+  #tooltip {
+    position: absolute; pointer-events: none; z-index: 8;
+    min-width: 150px; padding: 8px 10px; border-radius: 10px;
+    background: rgba(6, 11, 22, 0.94); border: 1px solid var(--line);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    font-size: 11.5px; line-height: 1.5;
+    transform: translate(12px, 12px);
+  }
+  #tooltip[hidden] { display: none; }
+  #tooltip .tt-title { font-weight: 700; font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  #tooltip .you { color: var(--you); }
+  #tooltip .rival { color: var(--rival); }
+  #tooltip .foot { margin-top: 4px; color: var(--muted); font-size: 10.5px; }
+
+  /* ---------- side panel ---------- */
+  #side {
+    border-left: 1px solid var(--line);
+    background: linear-gradient(180deg, rgba(10,17,32,0.9), rgba(8,13,26,0.94));
+    padding: 12px; display: flex; flex-direction: column; gap: 10px;
+    overflow-y: auto; min-height: 0;
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 12px;
+  }
+  .card h2 {
+    margin: 0 0 8px; font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--muted); font-weight: 700;
+  }
+  .legend { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: #c6d4ec; }
+  .legend .row { display: flex; align-items: center; gap: 8px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; flex: 0 0 auto; }
+  .swatch.star { border-radius: 50%; box-shadow: 0 0 10px currentColor; }
+  .legend .you { color: var(--you); }
+  .legend .rival { color: var(--rival); }
+  .legend .neutral { color: #8fa6c8; }
+
+  #log { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.45; }
+  #log li { color: #c6d4ec; }
+  #log li .tag { font-weight: 700; }
+  #log li.you .tag { color: var(--you); }
+  #log li.rival .tag { color: var(--rival); }
+  #log li.sys { color: var(--muted); }
+  #log .empty { color: var(--muted); }
+
+  .hint { font-size: 11.5px; line-height: 1.55; color: #a9bcdb; }
+  .hint strong { color: #e6eeff; }
+  .hint kbd {
+    font-family: var(--mono); font-size: 10px; padding: 1px 5px; border-radius: 5px;
+    background: rgba(255,255,255,0.07); border: 1px solid var(--line);
+  }
+
+  /* ---------- bottom bar ---------- */
+  #bottombar {
+    display: flex; align-items: center; gap: 18px; flex-wrap: wrap;
+    padding: 10px 16px;
+    background: linear-gradient(0deg, rgba(10,17,32,0.96), rgba(10,17,32,0.74));
+    border-top: 1px solid var(--line);
+    backdrop-filter: blur(10px);
+    z-index: 5;
+  }
+  .assign { display: flex; align-items: center; gap: 10px; }
+  #assignLabel { font-size: 12px; letter-spacing: 0.05em; color: #cfdcf3; font-variant-numeric: tabular-nums; }
+  .pips { display: flex; gap: 4px; }
+  .pip {
+    width: 16px; height: 6px; border-radius: 3px;
+    background: rgba(255,255,255,0.1); transition: background 0.15s, box-shadow 0.15s;
+  }
+  .pip.on { background: var(--you); box-shadow: 0 0 8px rgba(62,224,255,0.6); }
+
+  .spreadbox { display: flex; align-items: center; gap: 8px; }
+  #spreadLabel { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+
+  .actions { margin-left: auto; display: flex; gap: 8px; }
+  .ghost {
+    padding: 9px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+    border: 1px solid var(--line); background: rgba(255,255,255,0.03); color: #cfdcf3;
+  }
+  .ghost:hover { background: rgba(255,255,255,0.08); }
+  .primary-btn {
+    padding: 9px 18px; border-radius: 10px; font-size: 12.5px; font-weight: 700;
+    letter-spacing: 0.04em;
+    background: linear-gradient(180deg, #4ae8ff, #1fb6d8); color: #04141c;
+    box-shadow: 0 6px 20px rgba(62,224,255,0.28);
+  }
+  .primary-btn:disabled { opacity: 0.4; box-shadow: none; cursor: not-allowed; }
+
+  /* ---------- overlay ---------- */
+  #overlay {
+    position: absolute; inset: 0; display: grid; place-items: center;
+    background: rgba(4, 7, 14, 0.72); backdrop-filter: blur(4px); z-index: 9;
+  }
+  #overlay[hidden] { display: none; }
+  .result {
+    width: min(420px, 86vw); padding: 26px 28px; border-radius: 18px; text-align: center;
+    background: linear-gradient(180deg, rgba(16,26,46,0.98), rgba(9,14,26,0.98));
+    border: 1px solid var(--line); box-shadow: 0 30px 80px rgba(0,0,0,0.6);
+  }
+  .result .eyebrow { font-size: 10px; letter-spacing: 0.22em; text-transform: uppercase; color: var(--muted); }
+  .result h2 { margin: 8px 0 6px; font-size: 26px; letter-spacing: 0.04em; }
+  .result h2.you { color: var(--you); text-shadow: 0 0 24px rgba(62,224,255,0.45); }
+  .result h2.rival { color: var(--rival); text-shadow: 0 0 24px rgba(255,77,125,0.45); }
+  .result p { margin: 0 0 18px; font-size: 13px; color: #b7c7e4; line-height: 1.6; }
+  .result .score { font-family: var(--mono); font-size: 20px; margin-bottom: 16px; }
+  .result .score .you { color: var(--you); }
+  .result .score .rival { color: var(--rival); }
+
+  @media (max-width: 900px) {
+    #stage { grid-template-columns: 1fr; }
+    #side { display: none; }
+    .brand p { display: none; }
+    .stat { min-width: 60px; padding: 4px 8px; }
+    .stat strong { font-size: 13px; }
+    #topbar { gap: 10px; padding: 8px 12px; }
+    #bottombar { gap: 10px; padding: 8px 12px; }
+    .spreadbox #spreadLabel { display: none; }
+    .actions { margin-left: 0; width: 100%; }
+    .actions .primary-btn { flex: 1; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="topbar">
+    <div class="brand">
+      <span class="glyph">✦</span>
+      <div>
+        <h1>Planet Control</h1>
+        <p>Warp units · hold the graph</p>
+      </div>
+    </div>
+    <div class="stats">
+      <div class="stat you"><span class="label">You</span><strong id="scoreYou">1</strong></div>
+      <div class="stat rival"><span class="label">Rival</span><strong id="scoreRival">1</strong></div>
+      <div class="stat"><span class="label">Turn</span><strong id="turnLabel">1 / 20</strong></div>
+    </div>
+    <div class="tools">
+      <button id="btnHd" class="chip" aria-pressed="true" title="High definition rendering (H)">HD</button>
+      <button id="btnDebug" class="chip" aria-pressed="false" title="Show planet ids, units and tolerance (D)">Debug</button>
+      <button id="btnWatch" class="chip" aria-pressed="false" title="Let the AI play both sides">Watch AI</button>
+      <button id="btnNew" class="chip" title="Start a new map (R)">New game</button>
+    </div>
+  </header>
+
+  <main id="stage">
+    <canvas id="board" aria-label="Planet Control board"></canvas>
+    <div id="tooltip" hidden></div>
+
+    <aside id="side">
+      <section class="card">
+        <h2>Legend</h2>
+        <div class="legend">
+          <div class="row"><span class="swatch star you" style="background:var(--you);color:var(--you)"></span><span class="you">Your star</span> — you control it</div>
+          <div class="row"><span class="swatch star rival" style="background:var(--rival);color:var(--rival)"></span><span class="rival">Rival star</span> — they control it</div>
+          <div class="row"><span class="swatch neutral" style="background:#2b3a5c"></span><span class="neutral">Planet</span> — neutral</div>
+          <div class="row"><span class="swatch" style="background:linear-gradient(90deg,#3ee0ff,#ff4d7d)"></span>Tolerance bars, 5 per side</div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Last turn</h2>
+        <ul id="log"><li class="empty">No turns played yet.</li></ul>
+      </section>
+
+      <section class="card hint" id="hint">
+        <p id="status" class="status">Your turn — 0/5 units placed</p>
+        <strong>Assign 5 units</strong> to reachable planets, then end your turn.
+        Reach = you have units there, or it borders one of your stars.<br /><br />
+        Sacrifice 5 units on a planet to <strong>spread</strong> 1 unit to each neighbour.<br /><br />
+        <kbd>←</kbd> <kbd>→</kbd> step through turns · <kbd>Space</kbd> end turn · <kbd>R</kbd> new map
+      </section>
+    </aside>
+
+    <div id="overlay" hidden>
+      <div class="result">
+        <div class="eyebrow" id="resultEyebrow">Game over</div>
+        <h2 id="resultTitle">Victory</h2>
+        <div class="score" id="resultScore"><span class="you">0</span> · <span class="rival">0</span></div>
+        <p id="resultText"></p>
+        <button class="primary-btn" id="btnAgain">Play again</button>
+      </div>
+    </div>
+  </main>
+
+  <footer id="bottombar">
+    <div class="assign">
+      <span id="assignLabel">Assign 0 / 5</span>
+      <div class="pips" id="pips"></div>
+    </div>
+    <div class="spreadbox">
+      <button id="btnSpread" class="chip" aria-pressed="false">Spread</button>
+      <span id="spreadLabel">none</span>
+    </div>
+    <div class="actions">
+      <button id="btnUndo" class="ghost">Clear</button>
+      <button id="btnEnd" class="primary-btn">End turn</button>
+    </div>
+  </footer>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
